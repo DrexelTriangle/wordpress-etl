@@ -1,0 +1,46 @@
+rules:
+  - id: etl-sql-file-without-preamble
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    message: >-
+      This writes INSERT statements to a file without write_sql_file (main.py),
+      which starts every file with NO_AUTO_VALUE_ON_ZERO. Without that, MariaDB
+      renumbers the row whose id is 0, it collides with id 1, and the whole
+      multi-row INSERT is rejected: articles and authors both loaded empty.
+      Pass the statements to write_sql_file.
+    paths:
+      exclude:
+        # Streams vectors for article_embeddings, whose article_id is not
+        # AUTO_INCREMENT, so an explicit 0 is stored as 0.
+        - "Formatter/ArticleEmbeddingsFormatter.py"
+    pattern-sources:
+      - pattern: $X.iter_format(...)
+      - pattern: $X._insert_batches(...)
+      - pattern: "'=~/INSERT INTO/i'"
+      - pattern: 'f"...INSERT INTO $T..."'
+    pattern-sinks:
+      - patterns:
+          - pattern: $FILE.$WRITE($DATA, ...)
+          - metavariable-regex:
+              metavariable: $WRITE
+              regex: ^(write|writelines|write_text)$
+          - focus-metavariable: $DATA
+
+  - id: etl-write-sql-file-drops-preamble
+    languages: [python]
+    severity: ERROR
+    message: >-
+      write_sql_file must write _SQL_PREAMBLE (NO_AUTO_VALUE_ON_ZERO) before
+      the statements. Without it the row whose id is 0 is renumbered, collides
+      with id 1, and the whole table loads empty.
+    patterns:
+      - pattern: |
+          def write_sql_file(...):
+              ...
+      - pattern-not: |
+          def write_sql_file(...):
+              ...
+              with $OPEN as $FILE:
+                  $FILE.write(_SQL_PREAMBLE)
+                  ...

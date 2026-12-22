@@ -65,7 +65,11 @@ def _utc(timestamp):
   """
   if not timestamp:
     return None
-  moment = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc)
+  try:
+    moment = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc)
+  except (ValueError, OverflowError, OSError):
+    # Outside the years a DATETIME can hold: garbage, not worth the whole run.
+    return None
   return moment.strftime("%Y-%m-%d %H:%M:%S")
 
 

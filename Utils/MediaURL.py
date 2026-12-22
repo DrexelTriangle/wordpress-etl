@@ -48,7 +48,8 @@ def _host_upload_pattern(hosts: tuple[str, ...]):
     alternation = r'|'.join(host.replace('.', r'\.') for host in hosts)
     return re.compile(
         r'(?i)(?:(?:https?:)?//(?:[a-z0-9-]+\.)*(?:' + alternation + r')/'
-        r'|(?:[a-z0-9-]+\.)*(?:' + alternation + r')/)'
+        # Scheme-less: must start the host, or "notthetriangle.org" would match.
+        r'|(?<![\w./-])(?:[a-z0-9-]+\.)*(?:' + alternation + r')/)'
         r'(?:proxy/)?'
         r'(wp-content/uploads/[^\s"\'<>)]+)'
     )
@@ -65,6 +66,15 @@ _RELATIVE_UPLOAD_IN_HTML = re.compile(
 )
 
 
+# The host of an absolute or protocol-relative URL, without userinfo or port.
+_ABSOLUTE_HOST = re.compile(r'(?:https?:)?//(?:[^/?#@]*@)?([^/?#:]*)')
+
+
+def _is_legacy_host(host: str) -> bool:
+    host = host.removesuffix(".")  # "thetriangle.org." is the same host
+    return any(host == h or host.endswith("." + h) for h in legacy_media_hosts())
+
+
 def canonicalize_media_url(value, base: str | None = None):
     """Rewrite a single Triangle-hosted or relative wp-content URL onto the media
     base. Non-string values, empty strings, non-wp-content URLs, and absolute
@@ -78,18 +88,13 @@ def canonicalize_media_url(value, base: str | None = None):
         return value
 
     lowered = trimmed.lower()
-    hosts = legacy_media_hosts()
-    is_absolute = (
-        lowered.startswith(("http://", "https://"))
-        or trimmed.startswith("//")
-        or any(f"{host}/" in lowered.split("/")[0] + "/" for host in hosts)
-    )
+    match = _ABSOLUTE_HOST.match(lowered)
     # Absolute URL pointing at a different host — leave it alone. Third-party
     # sites also serve /wp-content/uploads/ paths (they run WordPress too), so
     # matching on the path alone would corrupt genuine external links. With an
     # empty host list every absolute URL takes this branch, which is the point:
     # a site already serving its uploads at their final URL rewrites nothing.
-    if is_absolute and not any(host in lowered for host in hosts):
+    if match and not _is_legacy_host(match.group(1)):
         return trimmed
 
     idx = lowered.find("wp-content/uploads/")

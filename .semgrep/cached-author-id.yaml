@@ -1,0 +1,38 @@
+rules:
+  - id: etl-author-id-from-cache
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This takes an author id from a cache saved by an earlier run. WordPress
+      renumbers authors and reuses ids between exports, so that id can now be
+      someone else: articles were credited to the wrong person with nothing
+      flagging it, and an authors load failed on a duplicate key. A cached
+      decision says which person, so keep the name and look the id up in the
+      current export (see _resolveCachedMatch and _resolveFromConflicts).
+    pattern-either:
+      # article_author_resolution_cache.json holds (author_id, display_name).
+      - patterns:
+          - pattern-either:
+              - pattern: $ID, $NAME = $OBJ.resolution_cache[...]
+              - pattern: $ID, $NAME = $OBJ.resolution_cache.get(...)
+              - patterns:
+                  - pattern-inside: |
+                      $ENTRY = $OBJ.resolution_cache.get(...)
+                      ...
+                  - pattern: $ID, $NAME = $ENTRY
+              - patterns:
+                  - pattern-inside: |
+                      $ENTRY = $OBJ.resolution_cache[...]
+                      ...
+                  - pattern: $ID, $NAME = $ENTRY
+          # `_, name = entry` drops the id, which is the right way.
+          - metavariable-regex:
+              metavariable: $ID
+              regex: ^(?!_$)
+      - pattern: $OBJ.resolution_cache[...][0]
+      # The author conflict cache: an Author built with the cached record's id.
+      - patterns:
+          - pattern-inside: |
+              for $ENTRY in $OBJ.conflicts:
+                  ...
+          - pattern: Author($CACHED.get("id"), ...)
